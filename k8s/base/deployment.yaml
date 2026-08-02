@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lms-api
+  labels:
+    app: lms-api
+spec:
+  replicas: 1   # keep at 1 - SQLite file is on a ReadWriteOnce volume, not safe to scale horizontally
+  selector:
+    matchLabels:
+      app: lms-api
+  template:
+    metadata:
+      labels:
+        app: lms-api
+    spec:
+      containers:
+        - name: lms-api
+          # Placeholder - each overlay's `images:` block rewrites this to the
+          # real ECR repo + a per-environment floating tag (dev/staging/prod).
+          image: lms-api:base
+          imagePullPolicy: Always   # required for a floating tag (e.g. ":dev") to
+                                    # actually re-pull after `kubectl rollout restart`
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: lms-config
+            - secretRef:
+                name: lms-secret
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          volumeMounts:
+            - name: lms-data
+              mountPath: /app/data
+            - name: lms-uploads
+              mountPath: /app/uploads
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 20
+      volumes:
+        - name: lms-data
+          persistentVolumeClaim:
+            claimName: lms-data-pvc
+        - name: lms-uploads
+          persistentVolumeClaim:
+            claimName: lms-uploads-pvc

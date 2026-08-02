@@ -1,0 +1,78 @@
+name: CI
+
+# Runs on every push (any branch) and every PR into main. Tests always run.
+# Building and pushing an image only happens on real pushes (not PRs from forks,
+# which shouldn't get ECR credentials) - this is the "Push -> CI -> Image sha-xxx"
+# step in the deployment flow. Nothing here ever deploys anywhere; see deploy.yml
+# for that, which is a completely separate, manually-triggered workflow.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: lms-api
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run test suite
+        run: python -m pytest -v
+
+      - name: Type-check with Pyright
+        run: |
+          pip install pyright
+          python -m pyright app
+
+  build-and-push:
+    # Only on real pushes - a PR from a fork has no business getting ECR credentials,
+    # and there's nothing meaningful to deploy from a PR anyway.
+    if: github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.vars.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute immutable image tag from commit sha
+        id: vars
+        run: echo "image_tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_ECR }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_ECR }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push the immutable, sha-tagged image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ steps.vars.outputs.image_tag }}
+        run: |
+          docker build --target prod -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+
+      - name: Summary
+        run: |
+          echo "### Image built" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`${{ steps.vars.outputs.image_tag }}\` is now in ECR." >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "To deploy it, run the **Deploy** workflow with this image tag." >> "$GITHUB_STEP_SUMMARY"

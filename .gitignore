@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.env
+data/
+uploads/
+k8s/secret.yaml
+k8s/secret.*.yaml
+.venv/
+*.egg-info/

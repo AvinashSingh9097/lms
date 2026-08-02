@@ -1,0 +1,23 @@
+services:
+  lms-api:
+    build:
+      context: .
+      target: dev   # multi-stage Dockerfile - use the hot-reload stage locally
+    image: lms-api:dev-local
+    ports:
+      - "8000:8000"
+    environment:
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-change-me}
+      DATABASE_URL: sqlite:///./data/lms.db
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    volumes:
+      - ./app:/app/app          # bind mount - edits on your host show up instantly (with --reload)
+      - lms-data:/app/data
+      - lms-uploads:/app/uploads
+
+volumes:
+  lms-data:
+  lms-uploads:

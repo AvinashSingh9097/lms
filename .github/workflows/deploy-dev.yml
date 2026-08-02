@@ -1,0 +1,52 @@
+name: Deploy - Dev
+
+# Its own separate "Run workflow" button in the Actions tab - no dropdown, no
+# risk of picking the wrong environment. Only ever touches lms-dev, on the
+# nonprod cluster, using the nonprod-scoped IAM credentials.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag to deploy, e.g. sha-a1b2c3d (from a completed CI run)"
+        required: true
+        type: string
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: lms-api
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_NONPROD }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_NONPROD }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR (to resolve the registry hostname)
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - run: aws eks update-kubeconfig --name lms-nonprod-cluster --region ${{ env.AWS_REGION }}
+
+      - run: kubectl apply -k k8s/overlays/dev
+
+      - name: Deploy the requested image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          kubectl set image deployment/lms-api \
+            lms-api=$ECR_REGISTRY/${{ env.ECR_REPOSITORY }}:${{ inputs.image_tag }} \
+            -n lms-dev
+          kubectl rollout status deployment/lms-api -n lms-dev
+
+      - name: Summary
+        run: |
+          echo "### Deployed to dev" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Image: \`${{ inputs.image_tag }}\`" >> "$GITHUB_STEP_SUMMARY"

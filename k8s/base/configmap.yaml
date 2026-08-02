@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lms-config
+data:
+  DATABASE_URL: "sqlite:///./data/lms.db"
+  AWS_REGION: "us-east-1"
+  AWS_S3_BUCKET: ""   # set to an S3 bucket name to enable S3 uploads instead of local disk

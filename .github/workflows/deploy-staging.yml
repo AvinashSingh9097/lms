@@ -1,0 +1,52 @@
+name: Deploy - Staging
+
+# Its own separate "Run workflow" button - same shape as Deploy - Dev, just
+# targeting lms-staging instead. Still the nonprod cluster/credentials, since
+# dev and staging share that cluster; production is the one on its own cluster.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag to deploy, e.g. sha-a1b2c3d (should already be verified in dev)"
+        required: true
+        type: string
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: lms-api
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_NONPROD }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_NONPROD }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR (to resolve the registry hostname)
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - run: aws eks update-kubeconfig --name lms-nonprod-cluster --region ${{ env.AWS_REGION }}
+
+      - run: kubectl apply -k k8s/overlays/staging
+
+      - name: Deploy the requested image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          kubectl set image deployment/lms-api \
+            lms-api=$ECR_REGISTRY/${{ env.ECR_REPOSITORY }}:${{ inputs.image_tag }} \
+            -n lms-staging
+          kubectl rollout status deployment/lms-api -n lms-staging
+
+      - name: Summary
+        run: |
+          echo "### Deployed to staging" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Image: \`${{ inputs.image_tag }}\`" >> "$GITHUB_STEP_SUMMARY"

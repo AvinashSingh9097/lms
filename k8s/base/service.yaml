@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: lms-api-service
+spec:
+  selector:
+    app: lms-api
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8000
+  # ClusterIP by default (free, internal-only). Overlays change this:
+  #   dev/staging -> NodePort (no extra AWS cost, reachable via node IP:port)
+  #   prod        -> LoadBalancer (provisions a real AWS ELB with a public endpoint)
+  type: ClusterIP

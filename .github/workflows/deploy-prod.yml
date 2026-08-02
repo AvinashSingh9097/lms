@@ -1,0 +1,84 @@
+name: Deploy - Production
+
+# Its own separate "Run workflow" button - the only one of the three that
+# targets the dedicated prod cluster, uses prod-scoped IAM credentials, requires
+# a real pushed git tag as release_version, and pauses for manual approval via
+# the "production" GitHub Environment (configure required reviewers in repo
+# Settings -> Environments -> production).
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag to deploy, e.g. sha-a1b2c3d (should already be verified in dev + staging)"
+        required: true
+        type: string
+      release_version:
+        description: "Release version - must match a tag you've already pushed, e.g. v1.0.0"
+        required: true
+        type: string
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: lms-api
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-tags: true
+          fetch-depth: 0
+
+      - name: Require release_version to be a pushed git tag
+        run: |
+          if ! git rev-parse --verify --quiet "refs/tags/${{ inputs.release_version }}" > /dev/null; then
+            echo "::error::Tag ${{ inputs.release_version }} was not found. Push it first: git tag ${{ inputs.release_version }} && git push origin ${{ inputs.release_version }}"
+            exit 1
+          fi
+
+  deploy:
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production   # configure required reviewers on this Environment in repo Settings
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_PROD }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_PROD }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR (to resolve the registry hostname)
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - run: aws eks update-kubeconfig --name lms-prod-cluster --region ${{ env.AWS_REGION }}
+
+      - run: kubectl apply -k k8s/overlays/prod
+
+      - name: Deploy the requested image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          kubectl set image deployment/lms-api \
+            lms-api=$ECR_REGISTRY/${{ env.ECR_REPOSITORY }}:${{ inputs.image_tag }} \
+            -n lms-prod
+          kubectl rollout status deployment/lms-api -n lms-prod
+
+      - name: Record the release version on the deployment (traceability)
+        run: |
+          kubectl annotate deployment/lms-api \
+            release-version="${{ inputs.release_version }}" \
+            deployed-image="${{ inputs.image_tag }}" \
+            deployed-by="${{ github.actor }}" \
+            -n lms-prod --overwrite
+
+      - name: Summary
+        run: |
+          echo "### Deployed to production" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Release: \`${{ inputs.release_version }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Image: \`${{ inputs.image_tag }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Deployed by: @${{ github.actor }}" >> "$GITHUB_STEP_SUMMARY"

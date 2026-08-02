@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: lms-prod
+
+resources:
+  - ../../base
+
+images:
+  - name: lms-api
+    newName: <YOUR_ECR_REGISTRY>/lms-api
+    newTag: prod
+
+patchesStrategicMerge:
+  - configmap-patch.yaml
+  - service-patch.yaml
+  - resources-patch.yaml
+  - pvc-patch.yaml
